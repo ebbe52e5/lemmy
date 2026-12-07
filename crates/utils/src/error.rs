@@ -33,6 +33,8 @@ pub enum LemmyErrorType {
   NoContentTypeHeader,
   NotAnImageType,
   ImageUploadDisabled,
+  /// A post, comment or profile still shows the file (zhifou.io Lemmy fork).
+  ImageInUse,
   NotAModOrAdmin,
   NotTopMod,
   NotLoggedIn,

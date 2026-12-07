@@ -234,6 +234,12 @@ pub mod functions {
     fn scaled_rank(score: Int4, time: Timestamptz, interactions_month: Int4) -> Float;
   }
 
+  // zhifou.io Lemmy fork
+  define_sql_function! {
+    #[sql_name = "r.image_in_use"]
+    fn image_in_use(alias: Text) -> Bool;
+  }
+
   define_sql_function!(fn lower(x: Text) -> Text);
 
   define_sql_function!(fn random() -> Text);

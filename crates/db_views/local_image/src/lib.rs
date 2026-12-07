@@ -1,8 +1,11 @@
-#[cfg(feature = "full")]
-use diesel::{Queryable, Selectable};
 use lemmy_db_schema::source::{images::LocalImage, person::Person, post::Post};
 use serde::{Deserialize, Serialize};
 use serde_with::skip_serializing_none;
+#[cfg(feature = "full")]
+use {
+  diesel::{Queryable, Selectable},
+  lemmy_db_schema::utils::queries::selects::local_image_in_use,
+};
 
 pub mod api;
 #[cfg(feature = "full")]
@@ -22,4 +25,8 @@ pub struct LocalImageView {
   pub person: Person,
   #[cfg_attr(feature = "full", diesel(embed))]
   pub post: Option<Post>,
+  /// zhifou.io Lemmy fork: a post, comment, message, profile, community or site still shows this
+  /// file, so its uploader can't delete it.
+  #[cfg_attr(feature = "full", diesel(select_expression = local_image_in_use()))]
+  pub in_use: bool,
 }

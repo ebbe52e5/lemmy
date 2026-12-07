@@ -21,6 +21,7 @@ use lemmy_db_schema_file::{
 use lemmy_diesel_utils::{
   connection::{DbPool, get_conn},
   dburl::DbUrl,
+  utils::functions::image_in_use,
 };
 use lemmy_utils::error::{LemmyErrorExt, LemmyErrorType, LemmyResult};
 use url::Url;
@@ -68,6 +69,15 @@ impl LocalImage {
     .await?
     .then_some(())
     .ok_or(LemmyErrorType::NotFound.into())
+  }
+
+  /// zhifou.io Lemmy fork: whether any content still shows this uploaded file.
+  pub async fn in_use(pool: &mut DbPool<'_>, alias: &str) -> LemmyResult<bool> {
+    let conn = &mut get_conn(pool).await?;
+    select(image_in_use(alias))
+      .get_result::<bool>(conn)
+      .await
+      .with_lemmy_type(LemmyErrorType::NotFound)
   }
 
   pub async fn delete_by_alias(pool: &mut DbPool<'_>, alias: &str) -> LemmyResult<Self> {
@@ -126,5 +136,91 @@ impl ImageDetails {
       .execute(conn)
       .await
       .with_lemmy_type(LemmyErrorType::CouldntCreate)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::source::{
+    comment::{Comment, CommentInsertForm, CommentUpdateForm},
+    community::{Community, CommunityInsertForm},
+    instance::Instance,
+    person::{Person, PersonInsertForm, PersonUpdateForm},
+    post::{Post, PostInsertForm, PostUpdateForm},
+  };
+  use lemmy_diesel_utils::{connection::build_db_pool_for_tests, traits::Crud};
+  use serial_test::serial;
+
+  #[tokio::test]
+  #[serial]
+  async fn test_in_use() -> LemmyResult<()> {
+    let pool = &build_db_pool_for_tests();
+    let pool = &mut pool.into();
+
+    let instance = Instance::read_or_create(pool, "my_domain.tld").await?;
+    let person =
+      Person::create(pool, &PersonInsertForm::test_form(instance.id, "uploader")).await?;
+    let community = Community::create(
+      pool,
+      &CommunityInsertForm::new(
+        instance.id,
+        "image_in_use".to_string(),
+        "pubkey".to_string(),
+      ),
+    )
+    .await?;
+
+    let alias = "5f0c1f6e-0b0e-4c39-9d1f-6e5d2b7a9c11.webm";
+    let image_url = format!("https://lemmy-alpha/api/v4/image/{alias}");
+    assert!(!LocalImage::in_use(pool, alias).await?);
+
+    // A post whose url is the file
+    let post_form = PostInsertForm {
+      url: Some(Url::parse(&image_url)?.into()),
+      ..PostInsertForm::new("Video".into(), person.id, community.id)
+    };
+    let post = Post::create(pool, &post_form).await?;
+    assert!(LocalImage::in_use(pool, alias).await?);
+    assert!(!LocalImage::in_use(pool, "some-other-alias.webp").await?);
+
+    // Deleting the post frees the file
+    let deleted = PostUpdateForm {
+      deleted: Some(true),
+      ..Default::default()
+    };
+    Post::update(pool, post.id, &deleted).await?;
+    assert!(!LocalImage::in_use(pool, alias).await?);
+
+    // A comment embedding it in markdown
+    let comment = Comment::create(
+      pool,
+      &CommentInsertForm::new(
+        person.id,
+        post.id,
+        community.id,
+        format!("Look ![]({image_url})"),
+      ),
+      None,
+    )
+    .await?;
+    assert!(LocalImage::in_use(pool, alias).await?);
+    let deleted = CommentUpdateForm {
+      deleted: Some(true),
+      ..Default::default()
+    };
+    Comment::update(pool, comment.id, &deleted).await?;
+    assert!(!LocalImage::in_use(pool, alias).await?);
+
+    // A profile avatar
+    let avatar = PersonUpdateForm {
+      avatar: Some(Some(Url::parse(&image_url)?.into())),
+      ..Default::default()
+    };
+    Person::update(pool, person.id, &avatar).await?;
+    assert!(LocalImage::in_use(pool, alias).await?);
+
+    Instance::delete(pool, instance.id).await?;
+    Ok(())
   }
 }

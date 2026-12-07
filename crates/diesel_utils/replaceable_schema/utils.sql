@@ -287,3 +287,83 @@ BEGIN
 END;
 $$;
 
+-- zhifou.io Lemmy fork: whether any content still shows an uploaded file, found by its pictrs
+-- alias in the urls and texts that can embed it. Content its creator deleted doesn't count.
+-- Users can't delete files that are in use.
+CREATE FUNCTION r.image_in_use (alias text)
+    RETURNS boolean
+    LANGUAGE sql
+    STABLE PARALLEL SAFE
+    AS $$
+    SELECT
+        EXISTS (
+            SELECT
+            FROM
+                post
+            WHERE
+                NOT deleted
+                AND (strpos(url, alias) > 0
+                    OR strpos(thumbnail_url, alias) > 0
+                    OR strpos(embed_video_url, alias) > 0
+                    OR strpos(body, alias) > 0))
+        OR EXISTS (
+            SELECT
+            FROM
+                comment
+            WHERE
+                NOT deleted
+                AND strpos(content, alias) > 0)
+        OR EXISTS (
+            SELECT
+            FROM
+                private_message
+            WHERE
+                NOT deleted
+                AND strpos(content, alias) > 0)
+        OR EXISTS (
+            SELECT
+            FROM
+                person
+            WHERE
+                strpos(avatar, alias) > 0
+                OR strpos(banner, alias) > 0
+                OR strpos(bio, alias) > 0)
+        OR EXISTS (
+            SELECT
+            FROM
+                community
+            WHERE
+                strpos(icon, alias) > 0
+                OR strpos(banner, alias) > 0
+                OR strpos(sidebar, alias) > 0
+                OR strpos(summary, alias) > 0)
+        OR EXISTS (
+            SELECT
+            FROM
+                multi_community
+            WHERE
+                strpos(sidebar, alias) > 0
+                OR strpos(summary, alias) > 0)
+        OR EXISTS (
+            SELECT
+            FROM
+                site
+            WHERE
+                strpos(icon, alias) > 0
+                OR strpos(banner, alias) > 0
+                OR strpos(sidebar, alias) > 0
+                OR strpos(summary, alias) > 0)
+        OR EXISTS (
+            SELECT
+            FROM
+                custom_emoji
+            WHERE
+                strpos(image_url, alias) > 0)
+        OR EXISTS (
+            SELECT
+            FROM
+                tagline
+            WHERE
+                strpos(content, alias) > 0)
+$$;
+

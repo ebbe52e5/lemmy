@@ -16,7 +16,7 @@ use lemmy_db_views_local_image::api::DeleteImageParams;
 use lemmy_db_views_local_user::LocalUserView;
 use lemmy_db_views_site::{SiteView, api::SuccessResponse};
 use lemmy_diesel_utils::traits::Crud;
-use lemmy_utils::error::LemmyResult;
+use lemmy_utils::error::{LemmyErrorType, LemmyResult};
 
 pub async fn delete_site_icon(
   context: Data<LemmyContext>,
@@ -133,6 +133,12 @@ pub async fn delete_image(
     local_user_view.person.id,
   )
   .await?;
+
+  // zhifou.io Lemmy fork: deleting a file that's still shown would break that content. Admins
+  // can still delete it with delete_image_admin.
+  if LocalImage::in_use(&mut context.pool(), &data.filename).await? {
+    return Err(LemmyErrorType::ImageInUse.into());
+  }
 
   delete_image_alias(&data.filename, &context).await?;
 

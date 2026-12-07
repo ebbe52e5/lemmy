@@ -30,13 +30,18 @@ use lemmy_db_schema_file::{
     community_actions,
     community_tag,
     instance_actions,
+    local_image,
     local_user,
     person,
     post,
     post_community_tag,
   },
 };
-use lemmy_diesel_utils::utils::functions::{coalesce_2_nullable, coalesce_3_nullable};
+use lemmy_diesel_utils::utils::functions::{
+  coalesce_2_nullable,
+  coalesce_3_nullable,
+  image_in_use,
+};
 
 /// Checks that the creator_local_user is an admin.
 #[diesel::dsl::auto_type]
@@ -45,6 +50,12 @@ pub fn creator_is_admin() -> _ {
     .field(local_user::admin)
     .nullable()
     .is_not_distinct_from(true)
+}
+
+/// zhifou.io Lemmy fork: whether any content still shows this uploaded file.
+#[diesel::dsl::auto_type]
+pub fn local_image_in_use() -> _ {
+  image_in_use(local_image::pictrs_alias)
 }
 
 /// Checks that the local_user is an admin.
