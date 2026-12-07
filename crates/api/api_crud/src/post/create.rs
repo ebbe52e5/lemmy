@@ -14,6 +14,7 @@ use lemmy_api_utils::{
     check_nsfw_allowed,
     get_url_blocklist,
     honeypot_check,
+    is_mod_or_admin,
     process_markdown_opt,
     send_webmention,
     slur_regex,
@@ -25,6 +26,7 @@ use lemmy_db_schema::{
   source::post::{Post, PostActions, PostInsertForm, PostLikeForm},
   traits::Likeable,
 };
+use lemmy_db_schema_file::enums::CommunityFollowerState;
 use lemmy_db_views_community::CommunityView;
 use lemmy_db_views_community_moderator::CommunityModeratorView;
 use lemmy_db_views_local_user::LocalUserView;
@@ -32,7 +34,7 @@ use lemmy_db_views_post::api::{CreatePost, PostResponse};
 use lemmy_db_views_site::SiteView;
 use lemmy_diesel_utils::{traits::Crud, utils::diesel_url_create};
 use lemmy_utils::{
-  error::LemmyResult,
+  error::{LemmyErrorType, LemmyResult},
   utils::{
     slurs::check_slurs,
     validation::{
@@ -97,6 +99,21 @@ pub async fn create_post(
   .await?;
   let community = &community_view.community;
   check_community_user_action(&local_user_view, community, &mut context.pool()).await?;
+
+  // zhifou.io Lemmy fork: only accepted followers, moderators and admins can post, in public
+  // communities too.
+  let is_member = community_view
+    .community_actions
+    .as_ref()
+    .and_then(|a| a.follow_state)
+    == Some(CommunityFollowerState::Accepted);
+  if !is_member
+    && is_mod_or_admin(&mut context.pool(), &local_user_view, community.id)
+      .await
+      .is_err()
+  {
+    return Err(LemmyErrorType::MustJoinCommunityToPost.into());
+  }
 
   // Ensure that all posts in NSFW communities are marked as NSFW
   let nsfw = if community.nsfw {
@@ -183,4 +200,105 @@ pub async fn create_post(
   PostActions::mark_as_read(&mut context.pool(), person_id, &[post_id]).await?;
 
   build_post_response(&context, community_id, local_user_view, post_id).await
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use lemmy_db_schema::{
+    source::{
+      community::{
+        Community,
+        CommunityActions,
+        CommunityFollowerForm,
+        CommunityInsertForm,
+        CommunityModeratorForm,
+      },
+      instance::Instance,
+      local_site::LocalSite,
+    },
+    test_data::TestData,
+    traits::Followable,
+  };
+  use lemmy_utils::error::LemmyErrorType;
+  use serial_test::serial;
+
+  async fn post_as(
+    context: &Data<LemmyContext>,
+    community: &Community,
+    user: &LocalUserView,
+  ) -> LemmyResult<Json<PostResponse>> {
+    create_post(
+      Json(CreatePost {
+        name: format!("Post by {}", user.person.name),
+        community_id: community.id,
+        ..Default::default()
+      }),
+      context.clone(),
+      user.clone(),
+    )
+    .await
+  }
+
+  #[tokio::test]
+  #[serial]
+  async fn test_must_join_community_to_post() -> LemmyResult<()> {
+    let context = LemmyContext::init_test_context().await;
+    let pool = &mut context.pool();
+    let data = TestData::create(pool).await?;
+
+    let outsider = LocalUserView::create_test_user(pool, "join_outsider", "", false).await?;
+    let member = LocalUserView::create_test_user(pool, "join_member", "", false).await?;
+    let moderator = LocalUserView::create_test_user(pool, "join_moderator", "", false).await?;
+    let admin = LocalUserView::create_test_user(pool, "join_admin", "", true).await?;
+
+    let community = Community::create(
+      pool,
+      &CommunityInsertForm::new(
+        data.instance.id,
+        "join_test".to_string(),
+        "pubkey".to_string(),
+      ),
+    )
+    .await?;
+    CommunityActions::follow(
+      pool,
+      &CommunityFollowerForm::new(
+        community.id,
+        member.person.id,
+        CommunityFollowerState::Accepted,
+      ),
+    )
+    .await?;
+    CommunityActions::join(
+      pool,
+      &CommunityModeratorForm::new(community.id, moderator.person.id),
+    )
+    .await?;
+
+    let res = post_as(&context, &community, &outsider).await;
+    assert!(res.is_err_and(|e| e.error_type == LemmyErrorType::MustJoinCommunityToPost));
+
+    // A follow that's still waiting for approval isn't enough
+    CommunityActions::follow(
+      pool,
+      &CommunityFollowerForm::new(
+        community.id,
+        outsider.person.id,
+        CommunityFollowerState::Pending,
+      ),
+    )
+    .await?;
+    let res = post_as(&context, &community, &outsider).await;
+    assert!(res.is_err_and(|e| e.error_type == LemmyErrorType::MustJoinCommunityToPost));
+
+    post_as(&context, &community, &member).await?;
+    post_as(&context, &community, &moderator).await?;
+    post_as(&context, &community, &admin).await?;
+
+    LocalSite::delete(pool).await?;
+    Instance::delete(pool, outsider.person.instance_id).await?;
+    data.delete(pool).await?;
+    Ok(())
+  }
 }

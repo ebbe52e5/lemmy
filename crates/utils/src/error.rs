@@ -35,6 +35,8 @@ pub enum LemmyErrorType {
   ImageUploadDisabled,
   /// A post, comment or profile still shows the file (zhifou.io Lemmy fork).
   ImageInUse,
+  /// Only accepted followers, moderators and admins can post (zhifou.io Lemmy fork).
+  MustJoinCommunityToPost,
   NotAModOrAdmin,
   NotTopMod,
   NotLoggedIn,
