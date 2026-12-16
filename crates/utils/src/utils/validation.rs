@@ -99,6 +99,14 @@ pub fn is_valid_post_title(title: &str) -> LemmyResult<()> {
   }
 }
 
+/// Validate a post byline in the zhifou.io Lemmy fork.
+pub fn is_valid_post_author(author: &str) -> LemmyResult<()> {
+  if author.contains(['\r', '\n']) || !has_permitted_display_chars(author.trim(), 1) {
+    return Err(LemmyErrorType::InvalidPostAuthor.into());
+  }
+  max_length_check(author.trim(), 200, LemmyErrorType::InvalidPostAuthor)
+}
+
 /// This could be post bodies, comments, notes, or any description field
 pub fn is_valid_body_field(body: &str, post: bool) -> LemmyResult<()> {
   if post {

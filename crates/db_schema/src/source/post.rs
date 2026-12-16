@@ -91,6 +91,8 @@ pub struct Post {
   pub federation_pending: bool,
   pub embed_video_width: Option<i32>,
   pub embed_video_height: Option<i32>,
+  /// An editorial byline from the zhifou.io Lemmy fork.
+  pub author_name: Option<String>,
 }
 
 // TODO: FromBytes, ToBytes are only needed to develop wasm plugin, could be behind feature flag
@@ -107,6 +109,8 @@ pub struct PostInsertForm {
   pub url: Option<DbUrl>,
   #[new(default)]
   pub body: Option<String>,
+  #[new(default)]
+  pub author_name: Option<String>,
   #[new(default)]
   pub removed: Option<bool>,
   #[new(default)]
@@ -157,6 +161,7 @@ pub struct PostUpdateForm {
   pub nsfw: Option<bool>,
   pub url: Option<Option<DbUrl>>,
   pub body: Option<Option<String>>,
+  pub author_name: Option<String>,
   pub removed: Option<bool>,
   pub locked: Option<bool>,
   pub published_at: Option<DateTime<Utc>>,

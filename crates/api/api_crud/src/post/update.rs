@@ -44,6 +44,7 @@ use lemmy_utils::{
       is_url_blocked,
       is_valid_alt_text_field,
       is_valid_body_field,
+      is_valid_post_author,
       is_valid_post_title,
       is_valid_url,
     },
@@ -85,6 +86,12 @@ pub async fn edit_post(
   if let Some(name) = &data.name {
     is_valid_post_title(name)?;
     check_slurs(name, &slur_regex)?;
+  }
+
+  let author_name = data.author_name.as_deref().map(str::trim);
+  if let Some(author_name) = author_name {
+    is_valid_post_author(author_name)?;
+    check_slurs(author_name, &slur_regex)?;
   }
 
   if let Some(Some(body)) = &body {
@@ -144,6 +151,7 @@ pub async fn edit_post(
 
   let mut post_form = PostUpdateForm {
     name: data.name.clone(),
+    author_name: author_name.map(str::to_owned),
     url,
     body,
     alt_text,

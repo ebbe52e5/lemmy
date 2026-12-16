@@ -831,6 +831,7 @@ diesel::table! {
         federation_pending -> Bool,
         embed_video_width -> Nullable<Int4>,
         embed_video_height -> Nullable<Int4>,
+        author_name -> Nullable<Text>,
     }
 }
 

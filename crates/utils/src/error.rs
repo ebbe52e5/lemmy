@@ -79,6 +79,7 @@ pub enum LemmyErrorType {
   InvalidName,
   InvalidCodeVerifier,
   InvalidDisplayName,
+  InvalidPostAuthor,
   InvalidMatrixId,
   InvalidPostTitle,
   InvalidBodyField,

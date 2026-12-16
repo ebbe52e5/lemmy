@@ -18,6 +18,8 @@ use serde_with::skip_serializing_none;
 /// Create a post.
 pub struct CreatePost {
   pub name: String,
+  /// An optional byline in the zhifou.io Lemmy fork. Defaults to the posting account.
+  pub author_name: Option<String>,
   pub community_id: CommunityId,
   pub url: Option<String>,
   /// An optional body for the post in markdown.
@@ -62,6 +64,8 @@ pub struct DeletePost {
 pub struct EditPost {
   pub post_id: PostId,
   pub name: Option<String>,
+  /// The byline in the zhifou.io Lemmy fork. Omit it to keep the existing value.
+  pub author_name: Option<String>,
   pub url: Option<String>,
   /// An optional body for the post in markdown.
   pub body: Option<String>,

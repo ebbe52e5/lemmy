@@ -259,20 +259,25 @@ pub fn comment_select_remove_deletes() -> _ {
   )
 }
 
-/// Selects the post columns, but gives an empty string for content when
-/// deleted or removed, and you're not a mod/admin.
 #[diesel::dsl::auto_type]
-pub fn post_select_remove_deletes() -> _ {
+fn post_content_visible() -> _ {
   let deleted_or_removed = post::deleted.or(post::removed);
 
   // You can only view the content if it hasn't been removed, you're a mod or it's your own post.
   let is_creator = local_user::person_id
     .nullable()
     .eq(post::creator_id.nullable());
-  let can_view_content = not(deleted_or_removed)
+  not(deleted_or_removed)
     .or(local_user_can_mod())
-    .or(is_creator);
-  let body = case_when(can_view_content, post::body).otherwise("");
+    .or(is_creator)
+}
+
+/// Selects post columns and redacts content when the viewer cannot see it.
+#[diesel::dsl::auto_type]
+pub fn post_select_remove_deletes() -> _ {
+  let body = case_when(post_content_visible(), post::body).otherwise("");
+  let no_author: Option<String> = None;
+  let author_name = case_when(post_content_visible(), post::author_name).otherwise(no_author);
 
   (
     post::id,
@@ -314,6 +319,7 @@ pub fn post_select_remove_deletes() -> _ {
     post::federation_pending,
     post::embed_video_width,
     post::embed_video_height,
+    author_name,
   )
 }
 

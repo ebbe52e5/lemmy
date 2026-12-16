@@ -41,6 +41,7 @@ use lemmy_utils::{
       is_url_blocked,
       is_valid_alt_text_field,
       is_valid_body_field,
+      is_valid_post_author,
       is_valid_post_title,
       is_valid_url,
     },
@@ -72,6 +73,20 @@ pub async fn create_post(
   check_nsfw_allowed(data.nsfw, Some(&local_site))?;
 
   is_valid_post_title(&data.name)?;
+  let author_name = match data.author_name.as_deref().map(str::trim) {
+    Some(author_name) => {
+      is_valid_post_author(author_name)?;
+      check_slurs(author_name, &slur_regex)?;
+      author_name
+    }
+    None => local_user_view
+      .person
+      .display_name
+      .as_deref()
+      .map(str::trim)
+      .filter(|name| !name.is_empty())
+      .unwrap_or(&local_user_view.person.name),
+  };
 
   if let Some(url) = &url {
     is_url_blocked(url, &url_blocklist)?;
@@ -137,6 +152,7 @@ pub async fn create_post(
   let mut post_form = PostInsertForm {
     url,
     body,
+    author_name: Some(author_name.to_owned()),
     alt_text: data.alt_text.clone(),
     nsfw,
     language_id: data.language_id,
@@ -205,6 +221,7 @@ pub async fn create_post(
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::post::update::edit_post;
   use lemmy_db_schema::{
     source::{
       community::{
@@ -220,6 +237,7 @@ mod tests {
     test_data::TestData,
     traits::Followable,
   };
+  use lemmy_db_views_post::api::EditPost;
   use lemmy_utils::error::LemmyErrorType;
   use serial_test::serial;
 
@@ -238,6 +256,77 @@ mod tests {
       user.clone(),
     )
     .await
+  }
+
+  #[tokio::test]
+  #[serial]
+  async fn test_post_author_byline() -> LemmyResult<()> {
+    let context = LemmyContext::init_test_context().await;
+    let pool = &mut context.pool();
+    let data = TestData::create(pool).await?;
+    let admin = LocalUserView::create_test_user(pool, "byline_admin", "", true).await?;
+    let community = Community::create(
+      pool,
+      &CommunityInsertForm::new(
+        data.instance.id,
+        "author_byline".to_owned(),
+        "pubkey".to_owned(),
+      ),
+    )
+    .await?;
+
+    let default_post = post_as(&context, &community, &admin).await?;
+    assert_eq!(
+      default_post.post_view.post.author_name.as_deref(),
+      Some(admin.person.name.as_str())
+    );
+
+    let create = |author_name: &str| {
+      create_post(
+        Json(CreatePost {
+          name: "Byline example".to_owned(),
+          author_name: Some(author_name.to_owned()),
+          community_id: community.id,
+          ..Default::default()
+        }),
+        context.clone(),
+        admin.clone(),
+      )
+    };
+
+    let blank = create(" \t ").await;
+    assert!(matches!(blank, Err(error) if error.error_type == LemmyErrorType::InvalidPostAuthor));
+    let custom = create("  张三  ").await?.into_inner().post_view.post;
+    assert_eq!(custom.author_name.as_deref(), Some("张三"));
+    assert_eq!(custom.creator_id, admin.person.id);
+
+    let edit = |author_name: Option<String>| {
+      edit_post(
+        Json(EditPost {
+          post_id: custom.id,
+          author_name,
+          ..Default::default()
+        }),
+        context.clone(),
+        admin.clone(),
+      )
+    };
+
+    let blank = edit(Some(" ".to_owned())).await;
+    assert!(matches!(blank, Err(error) if error.error_type == LemmyErrorType::InvalidPostAuthor));
+    let updated = edit(Some("李四".to_owned())).await?;
+    assert_eq!(updated.post_view.post.author_name.as_deref(), Some("李四"));
+    let unchanged = edit(None).await?;
+    assert_eq!(
+      unchanged.post_view.post.author_name.as_deref(),
+      Some("李四")
+    );
+    assert_eq!(unchanged.post_view.post.creator_id, admin.person.id);
+
+    let deleted = Post::permadelete_for_creator(pool, admin.person.id).await?;
+    assert_eq!(deleted.len(), 2);
+    assert!(deleted.iter().all(|post| post.author_name.is_none()));
+    Ok(())
   }
 
   #[tokio::test]

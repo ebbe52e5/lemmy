@@ -155,6 +155,7 @@ impl Post {
         post::name.eq(DELETED_REPLACEMENT_TEXT),
         post::url.eq(Option::<&str>::None),
         post::body.eq(DELETED_REPLACEMENT_TEXT),
+        post::author_name.eq(Option::<&str>::None),
         post::deleted.eq(true),
         post::updated_at.eq(Utc::now()),
       ))
@@ -641,6 +642,7 @@ mod tests {
       name: "A test post".into(),
       url: None,
       body: None,
+      author_name: None,
       alt_text: None,
       creator_id: inserted_person.id,
       community_id: inserted_community.id,

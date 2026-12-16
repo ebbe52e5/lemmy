@@ -362,6 +362,7 @@ pub(crate) async fn create_post_v3(
   } = data;
   let data = CreatePost {
     name,
+    author_name: None,
     community_id: CommunityId(community_id.0),
     url,
     body,
