@@ -197,6 +197,25 @@ pub fn config(cfg: &mut ServiceConfig, rate_limit: &RateLimit) {
   cfg.service(
     scope("/api/v4")
       .wrap(rate_limit.message())
+      .service(
+        resource("/session_import")
+          .wrap(rate_limit.post())
+          .route(post().to(lemmy_api_crud::session_import::enqueue)),
+      )
+      .route(
+        "/session_import/list",
+        get().to(lemmy_api_crud::session_import::list_history),
+      )
+      .service(
+        resource("/session_import/{id}")
+          .route(get().to(lemmy_api_crud::session_import::status))
+          .route(delete().to(lemmy_api_crud::session_import::remove)),
+      )
+      .service(
+        resource("/session_import/{id}/retry")
+          .wrap(rate_limit.post())
+          .route(post().to(lemmy_api_crud::session_import::retry)),
+      )
       // Site
       .service(
         scope("/site")

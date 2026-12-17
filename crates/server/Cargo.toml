@@ -24,6 +24,7 @@ plugins = ["lemmy_api_utils/plugins"]
 
 [dependencies]
 lemmy_api = { workspace = true }
+lemmy_api_crud = { workspace = true }
 lemmy_api_routes = { workspace = true }
 lemmy_api_routes_v3 = { workspace = true }
 lemmy_apub = { workspace = true }

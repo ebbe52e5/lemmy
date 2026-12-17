@@ -40,6 +40,10 @@ lemmy_email = { workspace = true }
 activitypub_federation = { workspace = true }
 bcrypt = { workspace = true }
 actix-web = { workspace = true }
+diesel = { workspace = true }
+reqwest = { workspace = true, features = ["multipart"] }
+base64.workspace = true
+tokio = { workspace = true, features = ["time"] }
 url = { workspace = true }
 tracing = { workspace = true }
 futures = { workspace = true }
@@ -60,7 +64,6 @@ ignored = ["futures", "futures-util"]
 
 [dev-dependencies]
 serial_test = { workspace = true }
-tokio = { workspace = true }
 
 [build-dependencies]
 serde = { workspace = true }

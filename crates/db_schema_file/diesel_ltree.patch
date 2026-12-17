@@ -11,8 +11,7 @@ index 4e6418b95..d38a412e3 100644
  
      comment (id) {
          id -> Int4,
-@@ -1079,5 +1079,8 @@ diesel::allow_tables_to_appear_in_same_query!(
-   report_combined,
+@@ -1080,4 +1080,7 @@ diesel::allow_tables_to_appear_in_same_query!(
    site,
    site_language,
 +  person_actions,

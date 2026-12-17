@@ -1,0 +1,13 @@
+[Unit]
+Description=Zhifou session renderer egress socket
+
+[Socket]
+ListenStream=/run/zhifou-session-egress.sock
+SocketUser=root
+SocketGroup=zhifou-render
+SocketMode=0660
+Backlog=32
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

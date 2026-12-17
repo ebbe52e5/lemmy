@@ -1,0 +1,13 @@
+[Unit]
+Description=Zhifou session renderer socket
+
+[Socket]
+ListenStream=/run/zhifou-session-renderer.sock
+SocketUser=root
+SocketGroup=zhifou-session
+SocketMode=0660
+Backlog=8
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

@@ -1,7 +1,11 @@
 use super::convert_published_time;
-use crate::community_use_pending;
+use crate::{
+  community_use_pending,
+  session_import::{SessionClaim, record_publication, validate_session_tags},
+};
 use activitypub_federation::config::Data;
 use actix_web::web::Json;
+use diesel_async::scoped_futures::ScopedFutureExt;
 use lemmy_api_utils::{
   build_response::build_post_response,
   context::LemmyContext,
@@ -23,19 +27,27 @@ use lemmy_api_utils::{
 };
 use lemmy_db_schema::{
   impls::actor_language::validate_post_language,
-  source::post::{Post, PostActions, PostInsertForm, PostLikeForm},
+  source::{
+    community_tag::PostCommunityTag,
+    post::{Post, PostActions, PostInsertForm, PostLikeForm},
+  },
   traits::Likeable,
 };
-use lemmy_db_schema_file::enums::CommunityFollowerState;
+use lemmy_db_schema_file::{enums::CommunityFollowerState, newtypes::CommunityId};
 use lemmy_db_views_community::CommunityView;
 use lemmy_db_views_community_moderator::CommunityModeratorView;
 use lemmy_db_views_local_user::LocalUserView;
 use lemmy_db_views_post::api::{CreatePost, PostResponse};
 use lemmy_db_views_site::SiteView;
-use lemmy_diesel_utils::{traits::Crud, utils::diesel_url_create};
+use lemmy_diesel_utils::{
+  connection::{DbPool, get_conn},
+  traits::Crud,
+  utils::diesel_url_create,
+};
 use lemmy_utils::{
   error::{LemmyErrorType, LemmyResult},
   utils::{
+    markdown::code_links::clean_urls_skip_code_links,
     slurs::check_slurs,
     validation::{
       is_url_blocked,
@@ -53,6 +65,15 @@ pub async fn create_post(
   context: Data<LemmyContext>,
   local_user_view: LocalUserView,
 ) -> LemmyResult<Json<PostResponse>> {
+  publish_post(data, context, local_user_view, None).await
+}
+
+pub(crate) async fn publish_post(
+  data: CreatePost,
+  context: Data<LemmyContext>,
+  local_user_view: LocalUserView,
+  session_claim: Option<SessionClaim>,
+) -> LemmyResult<Json<PostResponse>> {
   honeypot_check(&data.honeypot)?;
   let local_site = SiteView::read_local(&mut context.pool()).await?.local_site;
 
@@ -60,14 +81,23 @@ pub async fn create_post(
   check_slurs(&data.name, &slur_regex)?;
   let url_blocklist = get_url_blocklist(&context).await?;
 
+  // The zhifou.io Lemmy fork allows standard tracking cleanup on imported links.
+  let input_body = if session_claim.is_some() {
+    data.body.as_deref().map(clean_urls_skip_code_links)
+  } else {
+    data.body
+  };
   let body = process_markdown_opt(
-    &data.body,
+    &input_body,
     &slur_regex,
     &url_blocklist,
     &local_site,
     &context,
   )
   .await?;
+  if session_claim.is_some() && body != input_body {
+    return Err(LemmyErrorType::InvalidBodyField.into());
+  }
   let url = diesel_url_create(data.url.as_deref())?;
   let custom_thumbnail = diesel_url_create(data.custom_thumbnail.as_deref())?;
   check_nsfw_allowed(data.nsfw, Some(&local_site))?;
@@ -105,30 +135,8 @@ pub async fn create_post(
     is_valid_body_field(body, true)?;
   }
 
-  let community_view = CommunityView::read(
-    &mut context.pool(),
-    data.community_id,
-    Some(&local_user_view.local_user),
-    false,
-  )
-  .await?;
+  let community_view = check_post_community(&context, &local_user_view, data.community_id).await?;
   let community = &community_view.community;
-  check_community_user_action(&local_user_view, community, &mut context.pool()).await?;
-
-  // zhifou.io Lemmy fork: only accepted followers, moderators and admins can post, in public
-  // communities too.
-  let is_member = community_view
-    .community_actions
-    .as_ref()
-    .and_then(|a| a.follow_state)
-    == Some(CommunityFollowerState::Accepted);
-  if !is_member
-    && is_mod_or_admin(&mut context.pool(), &local_user_view, community.id)
-      .await
-      .is_err()
-  {
-    return Err(LemmyErrorType::MustJoinCommunityToPost.into());
-  }
 
   // Ensure that all posts in NSFW communities are marked as NSFW
   let nsfw = if community.nsfw {
@@ -136,16 +144,6 @@ pub async fn create_post(
   } else {
     data.nsfw
   };
-
-  if community.posting_restricted_to_mods {
-    let community_id = data.community_id;
-    CommunityModeratorView::check_is_community_moderator(
-      &mut context.pool(),
-      community_id,
-      local_user_view.local_user.person_id,
-    )
-    .await?;
-  }
 
   let scheduled_publish_time_at =
     convert_published_time(data.scheduled_publish_time_at, &local_user_view, &context).await?;
@@ -173,11 +171,33 @@ pub async fn create_post(
   )
   .await?;
 
-  let inserted_post = Post::create(&mut context.pool(), &post_form).await?;
+  let inserted_post = if let Some(claim) = session_claim {
+    let tags = data.tags.as_deref().unwrap_or_default();
+    get_conn(&mut context.pool())
+      .await?
+      .run_transaction(|conn| {
+        async move {
+          let pool = &mut DbPool::Conn(conn);
+          validate_session_tags(pool, data.community_id, tags).await?;
+          let post = Post::create(pool, &post_form).await?;
+          if !tags.is_empty() {
+            PostCommunityTag::update(pool, &post, tags).await?;
+          }
+          record_publication(pool, claim, post.id).await?;
+          Ok(post)
+        }
+        .scope_boxed()
+      })
+      .await?
+  } else {
+    Post::create(&mut context.pool(), &post_form).await?
+  };
 
   plugin_hook_after("local_post_after_create", &inserted_post);
 
-  if let Some(tags) = &data.tags {
+  if session_claim.is_none()
+    && let Some(tags) = &data.tags
+  {
     update_post_tags(&inserted_post, tags, &context).await?;
   }
 
@@ -216,6 +236,48 @@ pub async fn create_post(
   PostActions::mark_as_read(&mut context.pool(), person_id, &[post_id]).await?;
 
   build_post_response(&context, community_id, local_user_view, post_id).await
+}
+
+pub(crate) async fn check_post_community(
+  context: &LemmyContext,
+  local_user_view: &LocalUserView,
+  community_id: CommunityId,
+) -> LemmyResult<CommunityView> {
+  let community_view = CommunityView::read(
+    &mut context.pool(),
+    community_id,
+    Some(&local_user_view.local_user),
+    false,
+  )
+  .await?;
+  let community = &community_view.community;
+  check_community_user_action(local_user_view, community, &mut context.pool()).await?;
+
+  // zhifou.io Lemmy fork: only accepted followers, moderators and admins can post, in public
+  // communities too.
+  let is_member = community_view
+    .community_actions
+    .as_ref()
+    .and_then(|a| a.follow_state)
+    == Some(CommunityFollowerState::Accepted);
+  if !is_member
+    && is_mod_or_admin(&mut context.pool(), local_user_view, community.id)
+      .await
+      .is_err()
+  {
+    return Err(LemmyErrorType::MustJoinCommunityToPost.into());
+  }
+
+  if community.posting_restricted_to_mods {
+    CommunityModeratorView::check_is_community_moderator(
+      &mut context.pool(),
+      community_id,
+      local_user_view.local_user.person_id,
+    )
+    .await?;
+  }
+
+  Ok(community_view)
 }
 
 #[cfg(test)]
@@ -326,6 +388,9 @@ mod tests {
     let deleted = Post::permadelete_for_creator(pool, admin.person.id).await?;
     assert_eq!(deleted.len(), 2);
     assert!(deleted.iter().all(|post| post.author_name.is_none()));
+    LocalSite::delete(pool).await?;
+    Instance::delete(pool, admin.person.instance_id).await?;
+    data.delete(pool).await?;
     Ok(())
   }
 

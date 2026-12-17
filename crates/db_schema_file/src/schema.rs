@@ -983,6 +983,27 @@ diesel::table! {
 }
 
 diesel::table! {
+    session_import (id) {
+        id -> Int4,
+        requester_id -> Int4,
+        community_id -> Int4,
+        request_key -> Text,
+        source_url -> Text,
+        model_id -> Text,
+        nsfw -> Bool,
+        tag_ids -> Array<Nullable<Int4>>,
+        status -> Text,
+        attempts -> Int4,
+        available_at -> Timestamptz,
+        lease_until -> Nullable<Timestamptz>,
+        post_id -> Nullable<Int4>,
+        error -> Nullable<Text>,
+        submitted_at -> Nullable<Timestamptz>,
+        attempt_limit -> Int4,
+    }
+}
+
+diesel::table! {
     site (id) {
         id -> Int4,
         #[max_length = 20]
@@ -1106,6 +1127,9 @@ diesel::joinable!(report_combined -> post (post_id));
 diesel::joinable!(report_combined -> post_report (post_report_id));
 diesel::joinable!(report_combined -> private_message (private_message_id));
 diesel::joinable!(report_combined -> private_message_report (private_message_report_id));
+diesel::joinable!(session_import -> community (community_id));
+diesel::joinable!(session_import -> local_user (requester_id));
+diesel::joinable!(session_import -> post (post_id));
 diesel::joinable!(site -> instance (instance_id));
 diesel::joinable!(site_language -> language (language_id));
 diesel::joinable!(site_language -> site (site_id));
@@ -1155,6 +1179,7 @@ diesel::allow_tables_to_appear_in_same_query!(
   private_message_report,
   registration_application,
   report_combined,
+  session_import,
   site,
   site_language,
   person_actions,

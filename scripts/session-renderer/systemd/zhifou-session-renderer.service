@@ -1,0 +1,31 @@
+[Unit]
+Description=Zhifou isolated ChatGPT session renderer
+Requires=zhifou-session-egress.socket
+After=zhifou-session-egress.socket
+
+[Service]
+User=zhifou-render
+Group=zhifou-render
+WorkingDirectory=/opt/zhifou-session-renderer
+ExecStart=/usr/bin/node /opt/zhifou-session-renderer/server.mjs
+Environment=PLAYWRIGHT_BROWSERS_PATH=/opt/zhifou-session-renderer/browsers
+Environment=SESSION_RENDERER_PROXY_SOCKET=/run/zhifou-session-egress.sock
+Restart=on-failure
+TimeoutStopSec=10s
+UMask=0077
+PrivateNetwork=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+InaccessiblePaths=-/srv/zhifou -/run/postgresql -/run/docker.sock -/run/containerd -/run/systemd/private -/run/dbus
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+MemoryHigh=768M
+MemoryMax=1G
+CPUQuota=100%
+TasksMax=128

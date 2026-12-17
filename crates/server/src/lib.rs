@@ -247,6 +247,8 @@ pub async fn start_lemmy_server(args: CmdArgs) -> LemmyResult<()> {
   if !args.disable_scheduled_tasks {
     // Schedules various cleanup tasks for the DB
     let _scheduled_tasks = tokio::task::spawn(scheduled_tasks::setup(request_data.clone()));
+    let _session_import_worker =
+      tokio::task::spawn(lemmy_api_crud::session_import::run(request_data.clone()));
   }
 
   let server = if !args.disable_http_server {

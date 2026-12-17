@@ -1,0 +1,25 @@
+[Unit]
+Description=Zhifou session renderer HTTPS egress proxy
+After=network-online.target
+
+[Service]
+User=zhifou-render-egress
+Group=zhifou-render-egress
+WorkingDirectory=/opt/zhifou-session-renderer
+ExecStart=/usr/bin/node /opt/zhifou-session-renderer/egress.mjs
+Restart=on-failure
+UMask=0077
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+InaccessiblePaths=-/srv/zhifou -/run/postgresql -/run/docker.sock -/run/containerd -/run/systemd/private -/run/dbus
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+MemoryMax=128M
+CPUQuota=50%
+TasksMax=32

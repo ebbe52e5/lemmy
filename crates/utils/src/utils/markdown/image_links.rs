@@ -16,9 +16,14 @@ use std::sync::LazyLock;
 use url::Url;
 use urlencoding::encode;
 
-/// Rewrites all links to remote domains in markdown, so they go through `/api/v4/image_proxy`.
-pub fn markdown_rewrite_image_links(mut src: String) -> (String, Vec<Url>) {
+/// Rewrites remote image links in Markdown and returns only the URLs that need proxying.
+pub fn markdown_rewrite_image_links(src: String) -> (String, Vec<Url>) {
+  rewrite_for_site(src, &SETTINGS.get_protocol_and_hostname())
+}
+
+fn rewrite_for_site(mut src: String, site: &str) -> (String, Vec<Url>) {
   let links_offsets = find_urls::<Image>(&src);
+  let local = Url::parse(site).ok();
 
   let mut links = vec![];
   // Go through the collected links in reverse order
@@ -26,21 +31,20 @@ pub fn markdown_rewrite_image_links(mut src: String) -> (String, Vec<Url>) {
     let (url, extra) = markdown_handle_title(&src, start, end);
     match Url::parse(url) {
       Ok(parsed) => {
-        links.push(parsed.clone());
-        // If link points to remote domain, replace with proxied link
-        if parsed.domain() != Some(&SETTINGS.hostname) {
-          let mut proxied = format!(
-            "{}/api/v4/image/proxy?url={}",
-            SETTINGS.get_protocol_and_hostname(),
-            encode(url),
-          );
-          // restore custom emoji format
-          if let Some(extra) = extra {
-            proxied.push(' ');
-            proxied.push_str(extra);
-          }
-          src.replace_range(start..end, &proxied);
+        if local
+          .as_ref()
+          .is_some_and(|local| parsed.host() == local.host() && parsed.port() == local.port())
+        {
+          continue;
         }
+        let mut proxied = format!("{site}/api/v4/image/proxy?url={}", encode(url));
+        // restore custom emoji format
+        if let Some(extra) = extra {
+          proxied.push(' ');
+          proxied.push_str(extra);
+        }
+        src.replace_range(start..end, &proxied);
+        links.push(parsed);
       }
       Err(_) => {
         // If its not a valid url, replace with empty text
@@ -173,6 +177,14 @@ mod tests {
 
     let links = find_urls::<Image>("![test](https://example.com/%C3%A4%C3%B6%C3%BC.jpg)");
     assert_eq!(vec![(8, 50)], links);
+  }
+
+  #[test]
+  fn test_local_image_on_an_ip_and_port_never_reaches_the_proxy() {
+    let image = "![figure](http://127.0.0.1:18537/api/v4/image/figure.png)";
+    let (body, remote) = rewrite_for_site(image.to_owned(), "http://127.0.0.1:18537");
+    assert_eq!(image, body);
+    assert!(remote.is_empty());
   }
 
   #[test]
